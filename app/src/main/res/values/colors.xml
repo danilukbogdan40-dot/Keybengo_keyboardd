@@ -17,4 +17,9 @@
     <color name="key_accent">#89B4FA</color>
     <color name="key_accent_pressed">#A6ADC8</color>
     <color name="top_handle">#45475A</color>
+
+    <!-- Допоміжна панель зверху -->
+    <color name="toolbar_button_bg">#313244</color>
+    <color name="toolbar_button_bg_pressed">#45475A</color>
+    <color name="toolbar_divider">#2A2A3C</color>
 </resources>

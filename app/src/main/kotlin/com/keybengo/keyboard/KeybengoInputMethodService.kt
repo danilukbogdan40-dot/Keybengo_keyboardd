@@ -1,8 +1,11 @@
 package com.keybengo.keyboard
 
+import android.content.ClipboardManager
+import android.content.Intent
 import android.content.SharedPreferences
 import android.inputmethodservice.InputMethodService
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +29,7 @@ class KeybengoInputMethodService : InputMethodService() {
 
     private var isShifted = false
     private var isSymbols = false
+    private var isEmojiPanel = false
     private var currentLangCode: String = Languages.ALL.first().code
 
     private lateinit var keyboardContainer: LinearLayout
@@ -87,6 +91,7 @@ class KeybengoInputMethodService : InputMethodService() {
         super.onStartInputView(info, restarting)
         isShifted = false
         isSymbols = false
+        isEmojiPanel = false
         // Мову могли змінити в налаштуваннях, поки клавіатура була закрита.
         val enabled = enabledCodes()
         if (currentLangCode !in enabled) {
@@ -108,12 +113,136 @@ class KeybengoInputMethodService : InputMethodService() {
 
     private fun buildKeyboard() {
         keyboardContainer.removeAllViews()
-        val rows = if (isSymbols) symbolRows else Languages.byCode(currentLangCode).rows
+        keyboardContainer.addView(buildToolbarRow())
+        keyboardContainer.addView(buildDivider())
 
+        if (isEmojiPanel) {
+            Emojis.ROWS.forEach { row -> keyboardContainer.addView(buildEmojiRow(row)) }
+            keyboardContainer.addView(buildEmojiBottomRow())
+            return
+        }
+
+        val rows = if (isSymbols) symbolRows else Languages.byCode(currentLangCode).rows
         rows.forEachIndexed { index, rowChars ->
             keyboardContainer.addView(buildLetterRow(rowChars, isLastRow = index == rows.lastIndex))
         }
         keyboardContainer.addView(buildBottomRow())
+    }
+
+    /** Допоміжна панель зверху: емодзі, вставка з буфера обміну, налаштування. */
+    private fun buildToolbarRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(48)
+            )
+        }
+
+        row.addView(makeToolbarButton("😊") {
+            isEmojiPanel = true
+            buildKeyboard()
+        })
+        row.addView(makeToolbarButton("📋") { onClipboardPaste() })
+
+        row.addView(
+            View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
+            }
+        )
+
+        row.addView(makeToolbarButton("⚙") { onOpenSettings() })
+
+        return row
+    }
+
+    private fun buildDivider(): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(1)
+        ).apply { bottomMargin = dp(4) }
+        setBackgroundColor(color(R.color.toolbar_divider))
+    }
+
+    private fun buildEmojiRow(emojis: List<String>): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        for (emoji in emojis) {
+            row.addView(
+                makeKey(emoji, weight = 1f) {
+                    currentInputConnection?.commitText(emoji, 1)
+                }.apply { textSize = 20f }
+            )
+        }
+        return row
+    }
+
+    private fun buildEmojiBottomRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        row.addView(makeKey("ABC", weight = 1.6f, special = true) {
+            isEmojiPanel = false
+            buildKeyboard()
+        })
+        row.addView(makeKey("Пробіл", weight = 3.4f) { onSpace() })
+        row.addView(makeKey("⌫", weight = 1.2f, special = true) { onBackspace() })
+        row.addView(makeKey("⏎", weight = 1.2f, special = true) { onEnter() })
+        return row
+    }
+
+    private fun makeToolbarButton(label: String, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 17f
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            stateListAnimator = null
+            elevation = 0f
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+            setBackgroundResource(R.drawable.key_bg_toolbar)
+            setTextColor(color(R.color.key_text_special))
+            setOnClickListener {
+                tapFeedback(this)
+                onClick()
+            }
+        }
+    }
+
+    private fun onClipboardPaste() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboard.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this) else null
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(this, "Буфер обміну порожній", Toast.LENGTH_SHORT).show()
+        } else {
+            currentInputConnection?.commitText(text, 1)
+        }
+    }
+
+    private fun onOpenSettings() {
+        val intent = Intent(this, SettingsActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        startActivity(intent)
     }
 
     private fun buildLetterRow(chars: String, isLastRow: Boolean): LinearLayout {
@@ -191,16 +320,31 @@ class KeybengoInputMethodService : InputMethodService() {
             setPadding(0, 0, 0, 0)
             stateListAnimator = null
             elevation = 0f
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), weight).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), weight).apply {
                 setMargins(dp(3), dp(3), dp(3), dp(3))
             }
             setBackgroundResource(if (special) R.drawable.key_bg_special else R.drawable.key_bg)
             setTextColor(color(if (special) R.color.key_text_special else R.color.key_text))
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                tapFeedback(this)
+                onClick()
+            }
             if (onLongClick != null) {
-                setOnLongClickListener { onLongClick() }
+                setOnLongClickListener {
+                    tapFeedback(this)
+                    onLongClick()
+                }
             }
         }
+    }
+
+    /** Коротка тактильна віддача при натисканні клавіші — для приємнішого друку. */
+    private fun tapFeedback(view: View) {
+        view.isHapticFeedbackEnabled = true
+        view.performHapticFeedback(
+            HapticFeedbackConstants.KEYBOARD_TAP,
+            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        )
     }
 
     private fun onCharKey(label: String) {
