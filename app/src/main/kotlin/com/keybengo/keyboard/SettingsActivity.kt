@@ -55,6 +55,13 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        val step3 = Button(this).apply {
+            text = "3. Обрати мови клавіатури"
+            setOnClickListener {
+                startActivity(Intent(this@SettingsActivity, LanguagesActivity::class.java))
+            }
+        }
+
         val stepParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -63,6 +70,7 @@ class SettingsActivity : AppCompatActivity() {
         layout.addView(title)
         layout.addView(step1, stepParams)
         layout.addView(step2, stepParams)
+        layout.addView(step3, stepParams)
 
         setContentView(layout)
     }
