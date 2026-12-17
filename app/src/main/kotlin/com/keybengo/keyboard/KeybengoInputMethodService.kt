@@ -131,7 +131,7 @@ class KeybengoInputMethodService : InputMethodService() {
             makeKey(if (isSymbols) "ABC" else "?123", weight = 1.4f, special = true) { onSymbolsToggle() }
         )
         row.addView(
-            makeKey("🌐", weight = 1f, special = true, onClick = { onGlobe() }, onLongClick = { onGlobeLongPress() })
+            makeKey("🌐", weight = 1f, special = true, onLongClick = { onGlobeLongPress() }) { onGlobe() }
         )
         row.addView(makeKey(spaceLabel(), weight = 3.6f) { onSpace() })
         row.addView(makeKey("⏎", weight = 1.4f, special = true) { onEnter() })
@@ -149,8 +149,8 @@ class KeybengoInputMethodService : InputMethodService() {
         label: String,
         weight: Float = 1f,
         special: Boolean = false,
-        onClick: () -> Unit,
-        onLongClick: (() -> Boolean)? = null
+        onLongClick: (() -> Boolean)? = null,
+        onClick: () -> Unit
     ): Button {
         return Button(this).apply {
             text = label
