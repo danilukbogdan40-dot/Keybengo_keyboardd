@@ -12,8 +12,10 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
 /**
- * Простий екран з двома кнопками: увімкнути клавіатуру в системних
- * налаштуваннях і вибрати її як поточну.
+ * Початковий екран: лише два кроки, які система Android вимагає робити
+ * саме через системні налаштування (увімкнути клавіатуру й вибрати її).
+ * Усі решта налаштувань (мови, тема, вібрація, звук тощо) — прямо на
+ * клавіатурі, кнопка-шестерня в панелі зверху.
  */
 class SettingsActivity : AppCompatActivity() {
 
@@ -37,6 +39,14 @@ class SettingsActivity : AppCompatActivity() {
             text = "Keybengo Keyboard"
             textSize = 22f
             gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp8)
+        }
+
+        val hint = TextView(this).apply {
+            text = "Усі налаштування (мови, тема, вібрація, звук) — прямо на клавіатурі: кнопка-шестерня в панелі зверху."
+            textSize = 14f
+            gravity = Gravity.CENTER
+            alpha = 0.75f
             setPadding(0, 0, 0, dp24)
         }
 
@@ -55,22 +65,15 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        val step3 = Button(this).apply {
-            text = "3. Обрати мови клавіатури"
-            setOnClickListener {
-                startActivity(Intent(this@SettingsActivity, LanguagesActivity::class.java))
-            }
-        }
-
         val stepParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp8 }
 
         layout.addView(title)
+        layout.addView(hint)
         layout.addView(step1, stepParams)
         layout.addView(step2, stepParams)
-        layout.addView(step3, stepParams)
 
         setContentView(layout)
     }
