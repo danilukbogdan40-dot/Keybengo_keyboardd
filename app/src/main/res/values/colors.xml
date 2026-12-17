@@ -1,7 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- База -->
     <color name="keyboard_background">#1E1E2E</color>
+
+    <!-- Звичайні клавіші (літери) -->
     <color name="key_background">#313244</color>
+    <color name="key_background_pressed">#45475A</color>
+    <color name="key_text">#CDD6F4</color>
+
+    <!-- Спеціальні клавіші (Shift, Backspace, 🌐, ?123, Enter) -->
     <color name="key_background_special">#45475A</color>
-    <color name="key_text">#FFFFFF</color>
+    <color name="key_background_special_pressed">#585B70</color>
+    <color name="key_text_special">#89B4FA</color>
+
+    <!-- Акцент -->
+    <color name="key_accent">#89B4FA</color>
+    <color name="key_accent_pressed">#A6ADC8</color>
+    <color name="top_handle">#45475A</color>
 </resources>

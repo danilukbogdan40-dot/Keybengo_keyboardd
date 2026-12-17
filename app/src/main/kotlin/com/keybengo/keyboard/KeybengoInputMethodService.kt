@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -43,6 +44,29 @@ class KeybengoInputMethodService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        val handle = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(32), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            setBackgroundResource(R.drawable.top_handle)
+        }
+        val handleRow = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(16)
+            )
+            addView(handle)
+        }
+
+        val keys = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        keyboardContainer = keys
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = ViewGroup.LayoutParams(
@@ -50,9 +74,11 @@ class KeybengoInputMethodService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
             setBackgroundColor(color(R.color.keyboard_background))
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setPadding(dp(6), dp(0), dp(6), dp(8))
+            addView(handleRow)
+            addView(keys)
         }
-        keyboardContainer = root
+
         buildKeyboard()
         return root
     }
@@ -97,7 +123,7 @@ class KeybengoInputMethodService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { topMargin = dp(6) }
         }
 
         if (isLastRow && !isSymbols) {
@@ -124,7 +150,7 @@ class KeybengoInputMethodService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { topMargin = dp(6) }
         }
 
         row.addView(
@@ -155,14 +181,21 @@ class KeybengoInputMethodService : InputMethodService() {
         return Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 16f
+            textSize = if (special) 15f else 17f
+            letterSpacing = 0f
+            typeface = if (special) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
             setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), weight).apply {
-                setMargins(dp(2), dp(2), dp(2), dp(2))
+            stateListAnimator = null
+            elevation = 0f
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), weight).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
             }
-            val bg = if (special) R.color.key_background_special else R.color.key_background
-            setBackgroundColor(color(bg))
-            setTextColor(color(R.color.key_text))
+            setBackgroundResource(if (special) R.drawable.key_bg_special else R.drawable.key_bg)
+            setTextColor(color(if (special) R.color.key_text_special else R.color.key_text))
             setOnClickListener { onClick() }
             if (onLongClick != null) {
                 setOnLongClickListener { onLongClick() }
