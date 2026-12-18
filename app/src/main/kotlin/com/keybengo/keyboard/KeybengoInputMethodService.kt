@@ -69,6 +69,7 @@ class KeybengoInputMethodService : InputMethodService() {
     private var shiftButtonRef: Button? = null
     private val letterKeyRefs = mutableListOf<Pair<Button, Char>>()
     private var partyColorCounter = 0
+    private var lastSpaceAt = 0L
 
     private val symbolRows = listOf(
         "1234567890",
@@ -162,6 +163,7 @@ class KeybengoInputMethodService : InputMethodService() {
         if (::keyboardContainer.isInitialized) {
             buildKeyboard()
         }
+        maybeAutoCapitalize()
     }
 
     // ---------------------------------------------------------------- Мови
@@ -181,6 +183,8 @@ class KeybengoInputMethodService : InputMethodService() {
         if (prefs.getBoolean(Prefs.KEY_THEME_LIGHT, false)) Theme.LIGHT else Theme.DARK
 
     private fun keyHeightDp(): Int = if (prefs.getBoolean(Prefs.KEY_XL_KEYS, false)) 60 else 52
+
+    private fun keyRadiusDp(): Float = prefs.getFloat(Prefs.KEY_KEY_RADIUS, 14f)
 
     private fun isGlassEffect(): Boolean = prefs.getBoolean(Prefs.KEY_GLASS_EFFECT, false)
 
@@ -250,6 +254,9 @@ class KeybengoInputMethodService : InputMethodService() {
             Mode.SETTINGS -> keyboardContainer.addView(buildSettingsPanel())
             Mode.SELECTION -> keyboardContainer.addView(buildSelectionPanel())
             Mode.SYMBOLS, Mode.LETTERS -> {
+                if (mode == Mode.LETTERS && prefs.getBoolean(Prefs.KEY_NUMBER_ROW, false)) {
+                    keyboardContainer.addView(buildNumberRow())
+                }
                 val rows = if (mode == Mode.SYMBOLS) symbolRows else Languages.byCode(currentLangCode).rows
                 rows.forEachIndexed { index, rowChars ->
                     keyboardContainer.addView(buildLetterRow(rowChars, isLastRow = index == rows.lastIndex))
@@ -380,6 +387,24 @@ class KeybengoInputMethodService : InputMethodService() {
         return row
     }
 
+    /** Необовʼязковий рядок цифр над основними рядками літер (вмикається в налаштуваннях). */
+    private fun buildNumberRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        for (digit in "1234567890") {
+            row.addView(makeKey(digit.toString(), weight = 1f) {
+                currentInputConnection?.commitText(digit.toString(), 1)
+            })
+        }
+        return row
+    }
+
     private fun buildBottomRow(): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -434,7 +459,7 @@ class KeybengoInputMethodService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, dp(keyHeightDp()), weight).apply {
                 setMargins(dp(3), dp(3), dp(3), dp(3))
             }
-            background = pillDrawable(pal.keyBg, pal.keyBgPressed, 14f)
+            background = pillDrawable(pal.keyBg, pal.keyBgPressed, keyRadiusDp())
             setTextColor(pal.keyText)
         }
 
@@ -714,7 +739,23 @@ class KeybengoInputMethodService : InputMethodService() {
             prefs.edit().putBoolean(Prefs.KEY_GLASS_EFFECT, v).apply()
             buildKeyboard()
         })
+        list.addView(buildToggleRow("Анімація натискання кнопок", prefs.getBoolean(Prefs.KEY_PRESS_ANIMATION, true)) { v ->
+            prefs.edit().putBoolean(Prefs.KEY_PRESS_ANIMATION, v).apply()
+        })
+        list.addView(buildRadiusRow())
         list.addView(buildSpaceLabelRow())
+
+        list.addView(sectionLabel("Розумний друк"))
+        list.addView(buildToggleRow("Велика літера на початку речення", prefs.getBoolean(Prefs.KEY_AUTO_CAPS, true)) { v ->
+            prefs.edit().putBoolean(Prefs.KEY_AUTO_CAPS, v).apply()
+        })
+        list.addView(buildToggleRow("Крапка після подвійного пробілу", prefs.getBoolean(Prefs.KEY_DOUBLE_SPACE_PERIOD, true)) { v ->
+            prefs.edit().putBoolean(Prefs.KEY_DOUBLE_SPACE_PERIOD, v).apply()
+        })
+        list.addView(buildToggleRow("Рядок цифр над клавіатурою", prefs.getBoolean(Prefs.KEY_NUMBER_ROW, false)) { v ->
+            prefs.edit().putBoolean(Prefs.KEY_NUMBER_ROW, v).apply()
+            buildKeyboard()
+        })
 
         list.addView(sectionLabel("Фішки виділення"))
         list.addView(infoText(
@@ -863,6 +904,40 @@ class KeybengoInputMethodService : InputMethodService() {
             }
             override fun onStartTrackingTouch(sb: SeekBar) {}
             override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
+        row.addView(seek)
+        return row
+    }
+
+    private fun buildRadiusRow(): LinearLayout {
+        val pal = palette()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        row.addView(TextView(this).apply {
+            text = "Форма кнопок (заокруглення)"
+            setTextColor(pal.keyText)
+            textSize = 15f
+        })
+        val seek = SeekBar(this).apply {
+            max = 26
+            progress = keyRadiusDp().toInt().coerceIn(0, 26)
+            progressTintList = ColorStateList.valueOf(pal.specialBg)
+            thumbTintList = ColorStateList.valueOf(pal.specialBg)
+        }
+        seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) prefs.edit().putFloat(Prefs.KEY_KEY_RADIUS, value.toFloat()).apply()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {
+                mode = Mode.SETTINGS
+                buildKeyboard()
+            }
         })
         row.addView(seek)
         return row
@@ -1044,7 +1119,7 @@ class KeybengoInputMethodService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, dp(keyHeightDp()), weight).apply {
                 setMargins(dp(3), dp(3), dp(3), dp(3))
             }
-            background = pillDrawable(bg, bgPressed, 14f)
+            background = pillDrawable(bg, bgPressed, keyRadiusDp())
             setTextColor(textColor)
         }.also { bindTap(it, onLongClick, onClick) }
     }
@@ -1074,7 +1149,7 @@ class KeybengoInputMethodService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, dp(keyHeightDp()), weight).apply {
                 setMargins(dp(3), dp(3), dp(3), dp(3))
             }
-            background = pillDrawable(bg, bgPressed, 14f)
+            background = pillDrawable(bg, bgPressed, keyRadiusDp())
         }.also { bindTap(it, onLongClick, onClick) }
     }
 
@@ -1120,17 +1195,30 @@ class KeybengoInputMethodService : InputMethodService() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
+                    animateKeyPress(v, pressed = true)
                     keyFeedback(v)
                     onClick()
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
+                    animateKeyPress(v, pressed = false)
                     true
                 }
                 else -> false
             }
         }
+    }
+
+    /** Легка анімація "натискання" кнопки — вмикається/вимикається в налаштуваннях. */
+    private fun animateKeyPress(view: View, pressed: Boolean) {
+        if (!prefs.getBoolean(Prefs.KEY_PRESS_ANIMATION, true)) return
+        view.animate().cancel()
+        view.animate()
+            .scaleX(if (pressed) 0.9f else 1f)
+            .scaleY(if (pressed) 0.9f else 1f)
+            .setDuration(70)
+            .start()
     }
 
     /** Вібро- та звуковий відгук при натисканні — залежно від налаштувань користувача. */
@@ -1160,6 +1248,7 @@ class KeybengoInputMethodService : InputMethodService() {
 
     private fun onBackspace() {
         currentInputConnection?.deleteSurroundingText(1, 0)
+        maybeAutoCapitalize()
     }
 
     private fun onShift() {
@@ -1167,13 +1256,47 @@ class KeybengoInputMethodService : InputMethodService() {
         updateShiftVisuals()
     }
 
+    /**
+     * Пробіл. Якщо увімкнено "крапка після подвійного пробілу" — швидкий
+     * повторний дотик по пробілу замінює попередній пробіл на ". " (як у Gboard).
+     */
     private fun onSpace() {
-        currentInputConnection?.commitText(" ", 1)
+        val ic = currentInputConnection
+        if (prefs.getBoolean(Prefs.KEY_DOUBLE_SPACE_PERIOD, true)) {
+            val now = System.currentTimeMillis()
+            val before = ic?.getTextBeforeCursor(1, 0)?.toString()
+            if (before == " " && now - lastSpaceAt in 1..600) {
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(". ", 1)
+                lastSpaceAt = 0L
+                maybeAutoCapitalize()
+                return
+            }
+            lastSpaceAt = now
+        }
+        ic?.commitText(" ", 1)
+        maybeAutoCapitalize()
     }
 
     private fun onEnter() {
         currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        maybeAutoCapitalize()
+    }
+
+    /** Автоматична велика літера на початку речення (після "." "!" "?", нового рядка або на самому початку). */
+    private fun maybeAutoCapitalize() {
+        if (!prefs.getBoolean(Prefs.KEY_AUTO_CAPS, true)) return
+        if (mode != Mode.LETTERS) return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(4, 0)?.toString() ?: ""
+        val trimmed = before.trimEnd(' ')
+        val shouldCap = trimmed.isEmpty() || trimmed.last() == '.' || trimmed.last() == '!' ||
+            trimmed.last() == '?' || trimmed.last() == '\n'
+        if (shouldCap != isShifted) {
+            isShifted = shouldCap
+            updateShiftVisuals()
+        }
     }
 
     private fun onSymbolsToggle() {

@@ -19,4 +19,10 @@ object Prefs {
     const val KEY_XL_KEYS = "xl_keys"
     const val KEY_GLASS_EFFECT = "glass_effect"
     const val KEY_SPACE_LABEL = "space_label"
+    const val KEY_KEY_RADIUS = "key_radius"
+    const val KEY_PRESS_ANIMATION = "press_animation"
+
+    const val KEY_AUTO_CAPS = "auto_caps"
+    const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period"
+    const val KEY_NUMBER_ROW = "number_row"
 }
