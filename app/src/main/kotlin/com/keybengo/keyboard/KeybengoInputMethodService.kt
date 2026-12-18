@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioAttributes
@@ -17,16 +18,19 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.graphics.ColorUtils
@@ -41,7 +45,11 @@ import androidx.core.graphics.ColorUtils
  */
 class KeybengoInputMethodService : InputMethodService() {
 
-    private enum class Mode { LETTERS, SYMBOLS, EMOJI, CLIPBOARD, SETTINGS }
+    companion object {
+        private const val PRESET_PREFIX = "preset:"
+    }
+
+    private enum class Mode { LETTERS, SYMBOLS, EMOJI, CLIPBOARD, SETTINGS, SELECTION }
 
     private var mode: Mode = Mode.LETTERS
     private var isShifted = false
@@ -174,24 +182,52 @@ class KeybengoInputMethodService : InputMethodService() {
 
     private fun keyHeightDp(): Int = if (prefs.getBoolean(Prefs.KEY_XL_KEYS, false)) 60 else 52
 
+    private fun isGlassEffect(): Boolean = prefs.getBoolean(Prefs.KEY_GLASS_EFFECT, false)
+
+    /** Напівпрозорий градієнт-відблиск зверху — для ефекту "рідкого скла". */
+    private fun glassSheen(radiusDp: Float): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(ColorUtils.setAlphaComponent(Color.WHITE, 80), Color.TRANSPARENT)
+    ).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dpF(radiusDp)
+    }
+
     private fun pillDrawable(bg: Int, pressed: Int, radiusDp: Float = 14f): Drawable {
+        val glass = isGlassEffect()
+        val effectiveBg = if (glass) ColorUtils.setAlphaComponent(bg, 170) else bg
         val content = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(radiusDp)
-            setColor(bg)
+            setColor(effectiveBg)
+            if (glass) setStroke(dp(1), ColorUtils.setAlphaComponent(Color.WHITE, 60))
         }
         val mask = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(radiusDp)
             setColor(Color.WHITE)
         }
-        return RippleDrawable(ColorStateList.valueOf(pressed), content, mask)
+        val ripple = RippleDrawable(ColorStateList.valueOf(pressed), content, mask)
+        if (!glass) return ripple
+        return LayerDrawable(arrayOf(ripple, glassSheen(radiusDp)))
     }
 
     private fun ovalDrawable(bg: Int, pressed: Int): Drawable {
-        val content = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bg) }
+        val glass = isGlassEffect()
+        val effectiveBg = if (glass) ColorUtils.setAlphaComponent(bg, 170) else bg
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(effectiveBg)
+            if (glass) setStroke(dp(1), ColorUtils.setAlphaComponent(Color.WHITE, 60))
+        }
         val mask = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
-        return RippleDrawable(ColorStateList.valueOf(pressed), content, mask)
+        val ripple = RippleDrawable(ColorStateList.valueOf(pressed), content, mask)
+        if (!glass) return ripple
+        val sheen = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(ColorUtils.setAlphaComponent(Color.WHITE, 80), Color.TRANSPARENT)
+        ).apply { shape = GradientDrawable.OVAL }
+        return LayerDrawable(arrayOf(ripple, sheen))
     }
 
     // --------------------------------------------------------- Побудова UI
@@ -212,6 +248,7 @@ class KeybengoInputMethodService : InputMethodService() {
             }
             Mode.CLIPBOARD -> keyboardContainer.addView(buildClipboardPanel())
             Mode.SETTINGS -> keyboardContainer.addView(buildSettingsPanel())
+            Mode.SELECTION -> keyboardContainer.addView(buildSelectionPanel())
             Mode.SYMBOLS, Mode.LETTERS -> {
                 val rows = if (mode == Mode.SYMBOLS) symbolRows else Languages.byCode(currentLangCode).rows
                 rows.forEachIndexed { index, rowChars ->
@@ -248,7 +285,8 @@ class KeybengoInputMethodService : InputMethodService() {
             )
         }
 
-        if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD || mode == Mode.SETTINGS) {
+        val isPanel = mode == Mode.EMOJI || mode == Mode.CLIPBOARD || mode == Mode.SETTINGS || mode == Mode.SELECTION
+        if (isPanel) {
             row.addView(makeToolbarIconButton(R.drawable.ic_back) {
                 mode = Mode.LETTERS
                 buildKeyboard()
@@ -258,6 +296,7 @@ class KeybengoInputMethodService : InputMethodService() {
                     Mode.EMOJI -> "Емодзі"
                     Mode.CLIPBOARD -> "Буфер обміну"
                     Mode.SETTINGS -> "Налаштування"
+                    Mode.SELECTION -> "Виділення"
                     else -> ""
                 }
                 setTextColor(pal.keyText)
@@ -279,6 +318,10 @@ class KeybengoInputMethodService : InputMethodService() {
             })
             row.addView(makeToolbarIconButton(R.drawable.ic_clipboard) {
                 mode = Mode.CLIPBOARD
+                buildKeyboard()
+            })
+            row.addView(makeToolbarIconButton(R.drawable.ic_select) {
+                mode = Mode.SELECTION
                 buildKeyboard()
             })
             row.addView(View(this).apply {
@@ -352,14 +395,91 @@ class KeybengoInputMethodService : InputMethodService() {
         row.addView(
             makeIconKey(R.drawable.ic_globe, weight = 1f, onLongClick = { onGlobeLongPress() }) { onGlobe() }
         )
-        row.addView(makeKey(spaceLabel(), weight = 3.6f) { onSpace() })
+        row.addView(makeSpaceKey(weight = 3.6f))
         row.addView(makeKey("⏎", weight = 1.4f, special = true) { onEnter() })
 
         return row
     }
 
-    private fun spaceLabel(): String =
-        if (enabledCodes().size > 1) Languages.byCode(currentLangCode).displayName else "Пробіл"
+    private fun spaceLabel(): String {
+        val custom = prefs.getString(Prefs.KEY_SPACE_LABEL, null)
+        if (!custom.isNullOrBlank()) return custom
+        return if (enabledCodes().size > 1) Languages.byCode(currentLangCode).displayName else "Пробіл"
+    }
+
+    /**
+     * Клавіша пробілу з жестом, як у Gboard: утримуй і веди пальцем
+     * вліво/вправо — пересувається курсор. Звичайний дотик і відпускання
+     * без руху — вставляє пробіл.
+     */
+    private fun makeSpaceKey(weight: Float): Button {
+        val pal = palette()
+        val stepPx = dp(18).toFloat()
+        var lastStepX = 0f
+        var dragged = false
+
+        val keyBtn = Button(this).apply {
+            text = spaceLabel()
+            isAllCaps = false
+            textSize = 17f
+            typeface = Typeface.DEFAULT
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            stateListAnimator = null
+            elevation = 0f
+            isSoundEffectsEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, dp(keyHeightDp()), weight).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            }
+            background = pillDrawable(pal.keyBg, pal.keyBgPressed, 14f)
+            setTextColor(pal.keyText)
+        }
+
+        keyBtn.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastStepX = event.rawX
+                    dragged = false
+                    v.isPressed = true
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    var dx = event.rawX - lastStepX
+                    while (dx >= stepPx) {
+                        sendDpad(KeyEvent.KEYCODE_DPAD_RIGHT)
+                        lastStepX += stepPx
+                        dx -= stepPx
+                        dragged = true
+                    }
+                    while (dx <= -stepPx) {
+                        sendDpad(KeyEvent.KEYCODE_DPAD_LEFT)
+                        lastStepX -= stepPx
+                        dx += stepPx
+                        dragged = true
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    if (!dragged) {
+                        keyFeedback(v)
+                        onSpace()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    true
+                }
+                else -> false
+            }
+        }
+
+        return keyBtn
+    }
 
     private fun charLabel(ch: Char): String =
         if (mode == Mode.LETTERS && isShifted) ch.uppercaseChar().toString() else ch.toString()
@@ -403,7 +523,7 @@ class KeybengoInputMethodService : InputMethodService() {
             mode = Mode.LETTERS
             buildKeyboard()
         })
-        row.addView(makeKey("Пробіл", weight = 3.4f) { onSpace() })
+        row.addView(makeSpaceKey(weight = 3.4f))
         row.addView(makeKey("⌫", weight = 1.2f, special = true) { onBackspace() })
         row.addView(makeKey("⏎", weight = 1.2f, special = true) { onEnter() })
         return row
@@ -492,6 +612,72 @@ class KeybengoInputMethodService : InputMethodService() {
         buildKeyboard()
     }
 
+    // --------------------------------------------------------- Виділення
+
+    private fun buildSelectionPanel(): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val actionsRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        actionsRow1.addView(makeKey("Виділити все", weight = 1f, special = true) {
+            performSelectionAction(android.R.id.selectAll)
+        })
+        actionsRow1.addView(makeKey("Копіювати", weight = 1f, special = true) {
+            performSelectionAction(android.R.id.copy)
+        })
+        container.addView(actionsRow1)
+
+        val actionsRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        actionsRow2.addView(makeKey("Вирізати", weight = 1f, special = true) {
+            performSelectionAction(android.R.id.cut)
+        })
+        actionsRow2.addView(makeKey("Вставити", weight = 1f, special = true) {
+            performSelectionAction(android.R.id.paste)
+        })
+        container.addView(actionsRow2)
+
+        val navRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        navRow.addView(makeKey("◀", weight = 1f, special = true) { sendDpad(KeyEvent.KEYCODE_DPAD_LEFT) })
+        navRow.addView(makeKey("▲", weight = 1f, special = true) { sendDpad(KeyEvent.KEYCODE_DPAD_UP) })
+        navRow.addView(makeKey("▼", weight = 1f, special = true) { sendDpad(KeyEvent.KEYCODE_DPAD_DOWN) })
+        navRow.addView(makeKey("▶", weight = 1f, special = true) { sendDpad(KeyEvent.KEYCODE_DPAD_RIGHT) })
+        container.addView(navRow)
+
+        return container
+    }
+
+    private fun performSelectionAction(actionId: Int) {
+        currentInputConnection?.performContextMenuAction(actionId)
+    }
+
+    private fun sendDpad(keyCode: Int) {
+        currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+    }
+
     // -------------------------------------------------------- Налаштування
 
     private fun buildSettingsPanel(): View {
@@ -511,6 +697,8 @@ class KeybengoInputMethodService : InputMethodService() {
             prefs.edit().putBoolean(Prefs.KEY_SOUND_ENABLED, v).apply()
         })
         list.addView(buildActionButton("Обрати MP3-файл для звуку клавіш") { onPickSound() })
+        list.addView(buildVolumeRow())
+        list.addView(buildPresetSoundRow())
 
         list.addView(sectionLabel("Вигляд"))
         list.addView(buildToggleRow("Світла тема", prefs.getBoolean(Prefs.KEY_THEME_LIGHT, false)) { v ->
@@ -522,6 +710,20 @@ class KeybengoInputMethodService : InputMethodService() {
         list.addView(buildToggleRow("Великі клавіші (XL)", prefs.getBoolean(Prefs.KEY_XL_KEYS, false)) { v ->
             prefs.edit().putBoolean(Prefs.KEY_XL_KEYS, v).apply()
         })
+        list.addView(buildToggleRow("Ефект рідкого скла на кнопках", prefs.getBoolean(Prefs.KEY_GLASS_EFFECT, false)) { v ->
+            prefs.edit().putBoolean(Prefs.KEY_GLASS_EFFECT, v).apply()
+            buildKeyboard()
+        })
+        list.addView(buildSpaceLabelRow())
+
+        list.addView(sectionLabel("Фішки виділення"))
+        list.addView(infoText(
+            "• Кнопка \"Виділення\" на панелі зверху відкриває: Виділити все, " +
+            "Копіювати, Вирізати, Вставити та стрілки переміщення курсора.\n" +
+            "• Утримуй і веди пальцем по пробілу вліво/вправо — курсор рухається " +
+            "без зайвих дотиків по тексту (як у Gboard).\n" +
+            "• Довге утримання глобуса — швидке перемикання мови зі списку."
+        ))
 
         list.addView(sectionLabel("Мови клавіатури"))
         val enabledSet = enabledCodes().toMutableSet()
@@ -635,6 +837,148 @@ class KeybengoInputMethodService : InputMethodService() {
         startActivity(intent)
     }
 
+    private fun buildVolumeRow(): LinearLayout {
+        val pal = palette()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        row.addView(TextView(this).apply {
+            text = "Гучність звуку клавіш"
+            setTextColor(pal.keyText)
+            textSize = 15f
+        })
+        val seek = SeekBar(this).apply {
+            max = 100
+            progress = (prefs.getFloat(Prefs.KEY_SOUND_VOLUME, 0.7f) * 100).toInt()
+            progressTintList = ColorStateList.valueOf(pal.specialBg)
+            thumbTintList = ColorStateList.valueOf(pal.specialBg)
+        }
+        seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) prefs.edit().putFloat(Prefs.KEY_SOUND_VOLUME, value / 100f).apply()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
+        row.addView(seek)
+        return row
+    }
+
+    private fun buildPresetSoundRow(): LinearLayout {
+        val pal = palette()
+        val label = TextView(this).apply {
+            text = "Готові приємні звуки клавіш"
+            setTextColor(pal.keyText)
+            textSize = 15f
+            setPadding(0, 0, 0, dp(6))
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        wrap.addView(label)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val presets = listOf("Мʼякий" to "soft", "Пружний" to "pop", "Друкарська машинка" to "type")
+        presets.forEach { (title, key) ->
+            val btn = Button(this).apply {
+                text = title
+                isAllCaps = false
+                textSize = 12f
+                setTextColor(pal.specialText)
+                minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                stateListAnimator = null
+                elevation = 0f
+                background = pillDrawable(pal.specialBg, pal.specialBgPressed, 14f)
+                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    keyFeedback(this)
+                    prefs.edit()
+                        .putString(Prefs.KEY_SOUND_URI, PRESET_PREFIX + key)
+                        .putBoolean(Prefs.KEY_SOUND_ENABLED, true)
+                        .apply()
+                    refreshCustomSoundIfNeeded()
+                    Toast.makeText(this@KeybengoInputMethodService, "Звук увімкнено: $title", Toast.LENGTH_SHORT).show()
+                }
+            }
+            row.addView(btn)
+        }
+        wrap.addView(row)
+        return wrap
+    }
+
+    private fun buildSpaceLabelRow(): LinearLayout {
+        val pal = palette()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        row.addView(TextView(this).apply {
+            text = "Свій напис на пробілі (діє для всіх мов)"
+            setTextColor(pal.keyText)
+            textSize = 15f
+            setPadding(0, 0, 0, dp(6))
+        })
+        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val input = EditText(this).apply {
+            hint = "Напр.: Keybengo"
+            setText(prefs.getString(Prefs.KEY_SPACE_LABEL, "") ?: "")
+            setTextColor(pal.keyText)
+            setHintTextColor(ColorUtils.setAlphaComponent(pal.keyText, 140))
+            textSize = 14f
+            isSingleLine = true
+            background = pillDrawable(pal.keyBg, pal.keyBgPressed, 14f)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+        }
+        val save = Button(this).apply {
+            text = "ОК"
+            isAllCaps = false
+            setTextColor(pal.specialText)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            stateListAnimator = null
+            elevation = 0f
+            background = pillDrawable(pal.specialBg, pal.specialBgPressed, 14f)
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+            setOnClickListener {
+                keyFeedback(this)
+                val value = input.text?.toString()?.trim().orEmpty()
+                prefs.edit().putString(Prefs.KEY_SPACE_LABEL, if (value.isEmpty()) null else value).apply()
+                Toast.makeText(this@KeybengoInputMethodService, "Збережено", Toast.LENGTH_SHORT).show()
+                buildKeyboard()
+            }
+        }
+        line.addView(input)
+        line.addView(save)
+        row.addView(line)
+        return row
+    }
+
+    private fun infoText(text: String): TextView {
+        val pal = palette()
+        return TextView(this).apply {
+            this.text = text
+            setTextColor(ColorUtils.setAlphaComponent(pal.keyText, 210))
+            textSize = 12.5f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(dp(2), 0, dp(2), dp(10))
+        }
+    }
+
     // ---------------------------------------------------------- Клавіші UI
 
     private fun makeKey(
@@ -683,17 +1027,7 @@ class KeybengoInputMethodService : InputMethodService() {
             }
             background = pillDrawable(bg, bgPressed, 14f)
             setTextColor(textColor)
-            setOnClickListener {
-                keyFeedback(this)
-                onClick()
-            }
-            if (onLongClick != null) {
-                setOnLongClickListener {
-                    keyFeedback(this)
-                    onLongClick()
-                }
-            }
-        }
+        }.also { bindTap(it, onLongClick, onClick) }
     }
 
     private fun makeIconKey(
@@ -722,17 +1056,7 @@ class KeybengoInputMethodService : InputMethodService() {
                 setMargins(dp(3), dp(3), dp(3), dp(3))
             }
             background = pillDrawable(bg, bgPressed, 14f)
-            setOnClickListener {
-                keyFeedback(this)
-                onClick()
-            }
-            if (onLongClick != null) {
-                setOnLongClickListener {
-                    keyFeedback(this)
-                    onLongClick()
-                }
-            }
-        }
+        }.also { bindTap(it, onLongClick, onClick) }
     }
 
     private fun makeToolbarIconButton(iconRes: Int, onClick: () -> Unit): ImageButton {
@@ -752,9 +1076,40 @@ class KeybengoInputMethodService : InputMethodService() {
                 marginEnd = dp(4)
             }
             background = ovalDrawable(pal.toolbarBg, pal.toolbarBgPressed)
-            setOnClickListener {
-                keyFeedback(this)
+        }.also { bindTap(it, null, onClick) }
+    }
+
+    /**
+     * Прив'язує дію до клавіші. Якщо немає довгого натискання — реагуємо
+     * одразу на дотик (ACTION_DOWN), а не на відпускання: це надійніше і
+     * швидше при швидкому наборі, ніж стандартний onClickListener.
+     */
+    private fun bindTap(view: View, onLongClick: (() -> Boolean)?, onClick: () -> Unit) {
+        if (onLongClick != null) {
+            view.setOnClickListener {
+                keyFeedback(view)
                 onClick()
+            }
+            view.setOnLongClickListener {
+                keyFeedback(view)
+                onLongClick()
+            }
+            return
+        }
+        view.isSoundEffectsEnabled = false
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    keyFeedback(v)
+                    onClick()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    true
+                }
+                else -> false
             }
         }
     }
@@ -769,7 +1124,8 @@ class KeybengoInputMethodService : InputMethodService() {
             )
         }
         if (prefs.getBoolean(Prefs.KEY_SOUND_ENABLED, false) && soundLoaded && soundId != -1) {
-            soundPool?.play(soundId, 1f, 1f, 1, 0, 1f)
+            val volume = prefs.getFloat(Prefs.KEY_SOUND_VOLUME, 0.7f)
+            soundPool?.play(soundId, volume, volume, 1, 0, 1f)
         }
     }
 
@@ -842,6 +1198,15 @@ class KeybengoInputMethodService : InputMethodService() {
         soundLoaded = false
         soundId = -1
         if (uriStr.isNullOrEmpty()) return
+
+        if (uriStr.startsWith(PRESET_PREFIX)) {
+            val resId = presetSoundRes(uriStr.removePrefix(PRESET_PREFIX)) ?: return
+            val id = soundPool?.load(this, resId, 1) ?: -1
+            soundId = id
+            soundLoaded = id != -1
+            return
+        }
+
         try {
             val uri = Uri.parse(uriStr)
             contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
@@ -853,6 +1218,13 @@ class KeybengoInputMethodService : InputMethodService() {
             soundLoaded = false
             soundId = -1
         }
+    }
+
+    private fun presetSoundRes(name: String): Int? = when (name) {
+        "soft" -> R.raw.click_soft
+        "pop" -> R.raw.click_pop
+        "type" -> R.raw.click_type
+        else -> null
     }
 
     // ------------------------------------------------------------- Утиліти
