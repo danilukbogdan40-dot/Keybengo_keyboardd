@@ -953,7 +953,7 @@ class KeybengoInputMethodService : InputMethodService() {
             stateListAnimator = null
             elevation = 0f
             background = pillDrawable(pal.specialBg, pal.specialBgPressed, 14f)
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40)).apply { marginEnd = dp(6) }
             setOnClickListener {
                 keyFeedback(this)
                 val value = input.text?.toString()?.trim().orEmpty()
@@ -962,8 +962,27 @@ class KeybengoInputMethodService : InputMethodService() {
                 buildKeyboard()
             }
         }
+        val reset = Button(this).apply {
+            text = "Скинути"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(pal.keyText)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            stateListAnimator = null
+            elevation = 0f
+            background = pillDrawable(pal.keyBg, pal.keyBgPressed, 14f)
+            layoutParams = LinearLayout.LayoutParams(dp(78), dp(40))
+            setOnClickListener {
+                keyFeedback(this)
+                prefs.edit().remove(Prefs.KEY_SPACE_LABEL).apply()
+                input.setText("")
+                Toast.makeText(this@KeybengoInputMethodService, "Скинуто", Toast.LENGTH_SHORT).show()
+                buildKeyboard()
+            }
+        }
         line.addView(input)
         line.addView(save)
+        line.addView(reset)
         row.addView(line)
         return row
     }
